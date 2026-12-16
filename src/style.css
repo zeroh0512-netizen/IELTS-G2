@@ -38,3 +38,14 @@ audio { width:100%; }
 .fb summary { color:var(--fg); }
 .corr s { color:#ff7a7a; } .model { background:#13201a; padding:8px; border-radius:6px; }
 .live { text-align:left; color:var(--muted); font-size:14px; min-height:1.4em; margin:8px 0; }
+.tabs { display:flex; gap:6px; margin-bottom:12px; }
+.tabs button { flex:1; } .tabs button.active { background:var(--accent); color:#05210f; border-color:transparent; font-weight:600; }
+select, .nums input { width:100%; font:inherit; padding:10px; border-radius:10px; border:1px solid var(--line); background:#0f1218; color:var(--fg); margin-top:6px; }
+.nums { margin-top:10px; } .nums label { font-size:13px; color:var(--muted); }
+label.check { display:block; margin-top:10px; font-size:14px; }
+#timer.good { color:var(--accent); }
+.bands.one { grid-template-columns:1fr; }
+.chip { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; margin:0 4px 4px 0; }
+.chip.ok { background:#123a24; color:var(--accent); } .chip.no { background:#3a1d1d; color:#ff9a9a; }
+.flag { background:#3a2a12; border:1px solid #6b4a17; border-radius:8px; padding:6px 10px; margin:8px 0; }
+.flag ul { margin:4px 0 0; padding-left:18px; }

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>IELTS Speak</title>
+  <title>Speak Coach</title>
 </head>
 <body>
   <header class="top">
-    <h1>IELTS Speak</h1>
+    <h1>Speak Coach</h1>
     <span id="conn" class="pill">Connecting...</span>
   </header>
 
@@ -18,6 +18,40 @@
   </section>
 
   <main data-view="home">
+    <div class="tabs">
+      <button data-mode="interview">Recorded interview</button>
+      <button data-mode="ielts">IELTS speaking</button>
+    </div>
+
+    <div id="interviewMode">
+      <section class="card">
+        <h2>Question pack</h2>
+        <p id="packName"></p>
+        <div class="row">
+          <button id="packFileBtn">Import pack file</button>
+          <button id="packClear" hidden>Remove</button>
+        </div>
+        <input id="packFile" type="file" accept=".json,application/json,text/plain" hidden />
+        <textarea id="packPaste" rows="2" placeholder="...or paste the pack text here"></textarea>
+        <button id="packPasteBtn" class="small-btn">Load pasted pack</button>
+        <p id="packStatus" class="muted small">Your pack stays on this device. It is sent to Claude only when you ask for feedback.</p>
+        <details><summary>Questions in this pack</summary><ol id="ivList" class="small"></ol></details>
+      </section>
+      <section class="card">
+        <h2>Practice</h2>
+        <label class="muted small">Question set</label>
+        <select id="ivSet"></select>
+        <div class="row nums">
+          <label>Prep (s)<input id="ivPrep" type="number" min="0" max="120" value="30" /></label>
+          <label>Max answer (s)<input id="ivAnswer" type="number" min="15" max="300" value="90" /></label>
+        </div>
+        <label class="check"><input id="ivShuffle" type="checkbox" checked /> Shuffle order</label>
+        <label class="check"><input id="ivHints" type="checkbox" /> Show key-word cue during prep (practice only)</label>
+        <button id="ivStart" class="primary wide">Start (or tap on glasses)</button>
+      </section>
+    </div>
+
+    <div id="ieltsMode" hidden>
     <section class="card">
       <h2>1. Topic</h2>
       <div class="row">
@@ -29,14 +63,6 @@
       <input id="fileAlbum" type="file" accept="image/*" hidden />
       <img id="preview" alt="Topic photo" hidden />
       <textarea id="topicText" rows="2" placeholder="Type or paste a topic, questions, or an image (optional), e.g. 'hometown'"></textarea>
-      <details>
-        <summary>Settings (API keys)</summary>
-        <label class="muted small">Anthropic API key: questions and feedback</label>
-        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-..." />
-        <label class="muted small">Soniox API key: transcribes your answers live while you speak</label>
-        <input id="sonioxKey" type="password" autocomplete="off" placeholder="Soniox key" />
-        <p class="muted small">Stored only on this device.</p>
-      </details>
       <button id="generate" class="primary wide">Generate questions</button>
       <p id="status" class="muted"></p>
     </section>
@@ -51,6 +77,18 @@
       </div>
       <button id="start" class="primary wide">Start (or tap on glasses)</button>
       <details><summary>Show questions</summary><div id="qList"></div></details>
+    </section>
+    </div>
+
+    <section class="card">
+      <details>
+        <summary>Settings (API keys)</summary>
+        <label class="muted small">Anthropic API key: questions and feedback</label>
+        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-..." />
+        <label class="muted small">Soniox API key: transcribes your answers live while you speak</label>
+        <input id="sonioxKey" type="password" autocomplete="off" placeholder="Soniox key" />
+        <p class="muted small">Stored only on this device.</p>
+      </details>
     </section>
   </main>
 

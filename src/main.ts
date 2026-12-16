@@ -4,7 +4,9 @@ import { generateQuestions, type QuestionSet } from './questions'
 import { buildSteps, headerFor, fmt, type Step, type Answer, type PartChoice } from './session'
 import { PcmRecorder, analyze } from './audio'
 import { SonioxStream } from './soniox'
-import { getFeedback, sessionText, CLAUDE_APP_PROMPT, type Feedback } from './feedback'
+import { getFeedback, sessionText, CLAUDE_APP_PROMPT, type Feedback,
+  getInterviewFeedback, interviewText, INTERVIEW_CLAUDE_PROMPT, type InterviewFeedback } from './feedback'
+import { DEFAULT_PACK, parsePack, setOptions, buildInterviewSteps, type InterviewPack } from './interview'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const glasses = new Glasses()
@@ -19,6 +21,10 @@ let stt: SonioxStream | null = null
 let micBytes = 0
 let answers: Answer[] = []
 let photo: { base64: string; mimeType: string } | null = null
+type Mode = 'interview' | 'ielts'
+let mode: Mode = 'interview'
+let pack: InterviewPack = DEFAULT_PACK
+let packIsDefault = true
 
 // ---------- storage (bridge storage persists in the Even app; localStorage elsewhere) ----------
 async function load(key: string) {
@@ -32,13 +38,27 @@ async function save(key: string, val: string) {
 
 // ---------- glasses screens ----------
 function idleScreen() {
+  if (mode === 'interview') {
+    glasses.show('RECORDED INTERVIEW PRACTICE',
+      `${pack.title}\n\nTap to start.\nDouble-tap to exit.`)
+    return
+  }
   glasses.show('IELTS SPEAKING', questions
     ? `Topic: ${questions.topic}\n\nTap to start.\nDouble-tap to exit.`
     : 'Take a photo of a topic\non your phone to begin.\n\nDouble-tap to exit.')
 }
 
 function readyScreen() {
-  const parts = [...new Set(steps.map((s) => s.part))].map((p) => `Part ${p}`).join(', ')
+  if (mode === 'interview') {
+    const n = steps.filter((s) => s.label === 'ANSWER').length
+    const ans = steps.find((s) => s.label === 'ANSWER')
+    const prep = steps.find((s) => s.label === 'PREP')
+    glasses.show('RECORDED INTERVIEW',
+      `${n} questions  -  ${prep ? prep.seconds + 's prep, ' : ''}${ans ? fmt(ans.seconds) : ''} max answer\n` +
+      `One take. Recording stops at the time limit.\n\nTap: start / finish answer early\nDouble-tap: end session\n\nTap when ready.`)
+    return
+  }
+  const parts = [...new Set(steps.map((s) => s.tag))].join(', ')
   glasses.show(`IELTS  ${questions!.topic}`.slice(0, 60),
     `${parts}  -  ${steps.length} steps\n\nTap: start / next question\nDouble-tap: end session\n\nTap when ready.`)
 }
@@ -46,19 +66,47 @@ function readyScreen() {
 function renderStep() {
   const step = steps[idx]
   const elapsed = (Date.now() - startedAt) / 1000
-  const body = step.label === 'PREP'
-    ? `${step.text}\n\n(Prepare - notes allowed. Tap to start speaking early.)`
-    : step.text
+  let body = step.text
+  if (step.label === 'PREP') body = mode === 'interview'
+    ? `${step.text}\n\n(Think. Recording starts automatically. Tap to start now.)`
+    : `${step.text}\n\n(Prepare - notes allowed. Tap to start speaking early.)`
+  if (step.wait) {
+    const last = answers[answers.length - 1]
+    body = `Answer saved${last ? ` (${fmt(last.elapsed)})` : ''}.\n\nTake a breath.\nTap for the next question.\nDouble-tap to end.`
+  }
   glasses.show(headerFor(step, elapsed), body)
-  $('timer').textContent = step.mode === 'countdown' ? fmt(Math.max(0, Math.ceil(step.seconds - elapsed))) : fmt(elapsed)
-  $('timer').classList.toggle('over', step.mode === 'countdown' ? elapsed >= step.seconds : elapsed > step.seconds)
-  if (step.mode === 'countdown' && step.autoNext && elapsed >= step.seconds) next()
+  const timer = $('timer')
+  if (step.target) {
+    timer.textContent = fmt(elapsed)
+    timer.classList.toggle('good', elapsed >= step.target[0] && elapsed <= step.target[1])
+    timer.classList.toggle('over', elapsed > step.target[1])
+  } else {
+    timer.classList.remove('good')
+    timer.textContent = step.mode === 'countdown' ? fmt(Math.max(0, Math.ceil(step.seconds - elapsed))) : fmt(elapsed)
+    timer.classList.toggle('over', step.mode === 'countdown' ? elapsed >= step.seconds : elapsed > step.seconds)
+  }
+  if (step.mode === 'countdown' && (step.autoNext || step.hardStop) && elapsed >= step.seconds) next()
 }
 
 // ---------- session flow ----------
 function startSession(choice: PartChoice) {
   if (!questions) return
   steps = buildSteps(questions, choice)
+  beginSession()
+}
+
+function startInterview() {
+  steps = buildInterviewSteps(pack, $<HTMLSelectElement>('ivSet').value, {
+    prep: Math.max(0, Number($<HTMLInputElement>('ivPrep').value) || 0),
+    answer: Math.max(15, Number($<HTMLInputElement>('ivAnswer').value) || 90),
+    hints: $<HTMLInputElement>('ivHints').checked,
+    shuffle: $<HTMLInputElement>('ivShuffle').checked,
+  })
+  if (!steps.length) return
+  beginSession()
+}
+
+function beginSession() {
   answers = []
   idx = -1
   showView('practice')
@@ -100,8 +148,8 @@ async function next() {
   if (idx >= steps.length) return endSession()
   const step = steps[idx]
   startedAt = Date.now()
-  $('stepInfo').textContent = `Part ${step.part} - ${step.label}`
-  $('stepText').textContent = step.text
+  $('stepInfo').textContent = `${step.tag} - ${step.label}`
+  $('stepText').textContent = step.wait ? 'Tap Next for the next question.' : step.text
   $('liveText').textContent = ''
   $('sttStatus').textContent = ''
   micBytes = 0
@@ -139,7 +187,8 @@ function onInput(k: InputKind) {
     if (k === 'tap') { showView('home'); idleScreen() }
     else if (k === 'double') glasses.exit()
   } else {
-    if (k === 'tap' && questions) startSession(selectedPart())
+    if (k === 'tap' && mode === 'interview') startInterview()
+    else if (k === 'tap' && questions) startSession(selectedPart())
     else if (k === 'double') glasses.exit()
   }
 }
@@ -188,10 +237,12 @@ function renderReview() {
   answers.forEach((a, i) => {
     const li = document.createElement('li')
     const over = a.elapsed > a.step.seconds && a.step.mode === 'countup'
-    const short = a.step.label === 'SPEAK' && a.elapsed < 100
+    const short = (a.step.label === 'SPEAK' && a.elapsed < 100) || (!!a.step.target && a.elapsed < a.step.target[0])
+    const long = !!a.step.target && a.elapsed > a.step.target[1]
     const m = a.metrics
-    li.innerHTML = `<div class="rmeta">Part ${a.step.part} - ${a.step.label}
-      <span class="${over || short ? 'warn' : ''}">${fmt(a.elapsed)}${over ? ' (long)' : ''}${short ? ' (aim for 1:40-2:00)' : ''}</span></div>
+    const aim = a.step.target ? ` (aim ${fmt(a.step.target[0])}-${fmt(a.step.target[1])})` : ' (aim for 1:40-2:00)'
+    li.innerHTML = `<div class="rmeta">${a.step.tag} - ${a.step.label}
+      <span class="${over || short || long ? 'warn' : ''}">${fmt(a.elapsed)}${over || long ? ' (long)' : ''}${short ? aim : ''}</span></div>
       <div class="rq">${esc(a.step.text.split('\n')[0])}</div>
       ${m ? `<div class="muted small">Voice ${Math.round(m.speechSec)}s - pauses over 1.5s: ${m.pauseCount} - longest ${m.longestPause.toFixed(1)}s</div>` : ''}`
     if (a.audio) {
@@ -230,7 +281,9 @@ async function copyText(text: string): Promise<boolean> {
 
 async function copyForClaude() {
   await Promise.all(answers.map((a) => a.pendingTranscript))
-  const text = CLAUDE_APP_PROMPT + sessionText(questions?.topic || '', answers)
+  const text = mode === 'interview'
+    ? INTERVIEW_CLAUDE_PROMPT + interviewText(answers)
+    : CLAUDE_APP_PROMPT + sessionText(questions?.topic || '', answers)
   const ok = await copyText(text)
   $<HTMLTextAreaElement>('exportText').value = text
   $('exportBox').hidden = ok
@@ -249,6 +302,14 @@ async function runFeedback() {
   $('reviewStatus').textContent = 'Claude is assessing your answers...'
   glasses.show('FEEDBACK', 'Assessing your answers...')
   try {
+    if (mode === 'interview') {
+      const fb = await getInterviewFeedback(key, pack, answers)
+      renderInterviewFeedback(fb)
+      $('reviewStatus').textContent = ''
+      glasses.show(`FEEDBACK  readiness ${fb.overall.readiness}/5`,
+        fb.overall.priorities.map((p, i) => `${i + 1}. ${p}`).join('\n') + '\n\nTap: new session')
+      return
+    }
     const fb = await getFeedback(key, questions?.topic || '', answers)
     renderFeedback(fb)
     $('reviewStatus').textContent = ''
@@ -273,13 +334,66 @@ function renderFeedback(fb: Feedback) {
     <h3>Practise next</h3><ol>${o.priorities.map((p) => `<li>${esc(p)}</li>`).join('')}</ol>
     ${fb.answers.map((f) => {
       const a = answers[f.index - 1]
-      return `<details class="fb"><summary>[${f.index}] ${a ? `Part ${a.step.part} ${a.step.label}` : ''}: ${esc(a?.step.text.split('\n')[0] || '')}</summary>
+      return `<details class="fb"><summary>[${f.index}] ${a ? `${a.step.tag} ${a.step.label}` : ''}: ${esc(a?.step.text.split('\n')[0] || '')}</summary>
         <p>👍 ${esc(f.strengths)}</p>
         <ul>${f.issues.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
         ${f.corrections.map((c) => `<p class="corr"><s>${esc(c.original)}</s><br>→ ${esc(c.better)}</p>`).join('')}
         <p class="model"><b>Model answer</b><br>${esc(f.modelAnswer)}</p></details>`
     }).join('')}
     <p class="muted small">*Pronunciation isn't scored, so this estimate is based on the transcript only.</p>`
+}
+
+function renderInterviewFeedback(fb: InterviewFeedback) {
+  const o = fb.overall
+  const tick = (b: boolean, label: string) => `<span class="chip ${b ? 'ok' : 'no'}">${b ? '✓' : '✗'} ${label}</span>`
+  $('feedbackOut').innerHTML = `
+    <div class="bands one"><div><b>${o.readiness}/5</b><span>Interview readiness</span></div></div>
+    <p>${esc(o.summary)}</p>
+    <h3>Practise next</h3><ol>${o.priorities.map((p) => `<li>${esc(p)}</li>`).join('')}</ol>
+    ${fb.answers.map((f) => {
+      const a = answers[f.index - 1]
+      return `<details class="fb"${f.accuracyFlags.length ? ' open' : ''}><summary>[${f.index}] ${esc(a?.step.text || '')}</summary>
+        <p class="muted small">${esc(f.timing)}</p>
+        <p>${tick(f.structure.situation, 'Situation')}${tick(f.structure.role, 'My role')}${tick(f.structure.result, 'Result')}${tick(f.structure.learning, 'Learning')}</p>
+        ${f.accuracyFlags.length ? `<div class="flag"><b>Accuracy check</b><ul>${f.accuracyFlags.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+        <p>👍 ${esc(f.strengths)}</p>
+        <ul>${f.issues.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+        ${f.missingPoints.length ? `<p class="muted small">Missing: ${f.missingPoints.map(esc).join(' / ')}</p>` : ''}
+        ${f.languageFixes.map((c) => `<p class="corr"><s>${esc(c.original)}</s><br>→ ${esc(c.better)}</p>`).join('')}
+        <p class="model"><b>Improved answer</b><br>${esc(f.improvedAnswer)}</p></details>`
+    }).join('')}`
+}
+
+// ---------- interview pack ----------
+async function setPack(p: InterviewPack, isDefault: boolean, persist: boolean) {
+  pack = p; packIsDefault = isDefault
+  if (persist) await save('interview_pack', isDefault ? '' : JSON.stringify(p))
+  $('packName').textContent = `${p.title} - ${p.items.length} questions${isDefault ? ' (sample)' : ''}`
+  $('packClear').hidden = isDefault
+  const sel = $<HTMLSelectElement>('ivSet')
+  sel.innerHTML = setOptions(p).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
+  if (p.timing?.prep !== undefined) $<HTMLInputElement>('ivPrep').value = String(p.timing.prep)
+  if (p.timing?.answer !== undefined) $<HTMLInputElement>('ivAnswer').value = String(p.timing.answer)
+  $('ivList').innerHTML = p.items.map((it) => `<li><b>${esc(it.id)}</b> ${esc(it.questions[0])}</li>`).join('')
+  if (currentView() === 'home') idleScreen()
+}
+
+async function importPackText(text: string) {
+  try {
+    await setPack(parsePack(text), false, true)
+    $('packStatus').textContent = 'Pack loaded and saved on this device.'
+  } catch (err) {
+    $('packStatus').textContent = `Could not read pack: ${(err as Error).message}`
+  }
+}
+
+function setMode(m: Mode) {
+  mode = m
+  void save('mode', m)
+  document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m))
+  $('interviewMode').hidden = m !== 'interview'
+  $('ieltsMode').hidden = m !== 'ielts'
+  idleScreen()
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
@@ -307,6 +421,27 @@ async function init() {
   $<HTMLInputElement>('apiKey').value = await load('anthropic_key')
   const saved = await load('questions')
   if (saved) { try { questions = JSON.parse(saved); renderQuestions() } catch { /* ignore */ } }
+
+  const savedPack = await load('interview_pack')
+  if (savedPack) { try { await setPack(parsePack(savedPack), false, false) } catch { await setPack(DEFAULT_PACK, true, false) } }
+  else await setPack(DEFAULT_PACK, true, false)
+  setMode(((await load('mode')) as Mode) || 'interview')
+  document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode as Mode)))
+  $('packFileBtn').addEventListener('click', () => $<HTMLInputElement>('packFile').click())
+  $('packFile').addEventListener('change', async (e) => {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    if (f) await importPackText(await f.text())
+  })
+  $('packPaste').addEventListener('paste', (e) => {
+    const t = (e as ClipboardEvent).clipboardData?.getData('text/plain')
+    if (t) { e.preventDefault(); void importPackText(t); ($('packPaste') as HTMLTextAreaElement).value = '' }
+  })
+  $('packPasteBtn').addEventListener('click', () => {
+    const t = $<HTMLTextAreaElement>('packPaste').value.trim()
+    if (t) void importPackText(t)
+  })
+  $('packClear').addEventListener('click', async () => { await setPack(DEFAULT_PACK, true, true); $('packStatus').textContent = 'Removed. Using the sample questions.' })
+  $('ivStart').addEventListener('click', () => startInterview())
 
   $<HTMLInputElement>('sonioxKey').value = await load('soniox_key')
   $('sonioxKey').addEventListener('change', (e) => save('soniox_key', (e.target as HTMLInputElement).value.trim()))
