@@ -159,19 +159,24 @@ Assess each transcribed answer for: relevance to the question asked, clear struc
 Accuracy matters most: compare every claim with the verified facts, guardrails and rules below. Flag overclaiming (job titles, authority, results, exam outcomes, promises) and contradictions, quoting the words used.
 The candidate should sound natural, not memorised: do not reward reciting the prepared answer word for word; reward clear, honest, specific answers.
 Transcripts come from speech recognition; ignore obvious recognition glitches and punctuation.
+Each answer is labelled with its practice stage: 1 = the candidate read their example answer just before answering and could see key words, 2 = key words were visible, 3 = real conditions (question only). At stages 1-2 closeness to the prepared answer is expected: focus on delivery, natural phrasing, structure and accuracy, and say whether the answer looks ready to try at the next stage.
 Write summary, priorities, timing, strengths, issues, accuracy flags and missing points in Korean. Keep language fixes and the improved answer in English.`
+
+const STAGE_LABEL = { 1: 'read example answer first', 2: 'key words shown', 3: 'question only' } as const
 
 export function interviewText(answers: Answer[]): string {
   return answers.map((a, i) => {
     const m = a.metrics
     const target = a.step.target ? `target ${fmt(a.step.target[0])}-${fmt(a.step.target[1])}` : ''
     const pauses = m ? `, pauses>1.5s: ${m.pauseCount}, longest ${m.longestPause.toFixed(1)}s` : ''
-    return `[${i + 1}] item ${a.step.itemId ?? '?'} - spoke ${fmt(a.elapsed)} (${target}${pauses})\nQ: ${a.step.text}\nA: ${a.transcript?.trim() || '(no transcript)'}\n`
+    const stage = a.step.stage ? `stage ${a.step.stage} (${STAGE_LABEL[a.step.stage]}), ` : ''
+    return `[${i + 1}] item ${a.step.itemId ?? '?'} - ${stage}spoke ${fmt(a.elapsed)} (${target}${pauses})\nQ: ${a.step.text}\nA: ${a.transcript?.trim() || '(no transcript)'}\n`
   }).join('\n')
 }
 
 export const INTERVIEW_CLAUDE_PROMPT = `I'm practising for a one-way recorded admissions interview. Act as an interview coach and review my answers below (transcribed from speech).
 For each answer: is it relevant and well structured (situation, my role, result, what I learned)? Is the length right? Do I overclaim anything? What is missing? Correct my English and give an improved 45-75 second version in simple, natural sentences, without adding new facts.
+Each answer shows its practice stage (1 = I read my example answer first, 2 = key words shown, 3 = question only); at stages 1-2 focus on delivery and tell me if I'm ready for the next stage.
 Finish with the top 3 things to practise. Explanations in Korean, corrections and model answers in English.
 
 `

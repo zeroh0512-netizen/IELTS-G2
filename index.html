@@ -35,18 +35,24 @@
         <textarea id="packPaste" rows="2" placeholder="...or paste the pack text here"></textarea>
         <button id="packPasteBtn" class="small-btn">Load pasted pack</button>
         <p id="packStatus" class="muted small">Your pack stays on this device. It is sent to Claude only when you ask for feedback.</p>
-        <details><summary>Questions in this pack</summary><ol id="ivList" class="small"></ol></details>
+        <details><summary>Questions in this pack (●●● = stages done)</summary><ol id="ivList" class="small"></ol></details>
       </section>
       <section class="card">
         <h2>Practice</h2>
         <label class="muted small">Question set</label>
         <select id="ivSet"></select>
+        <label class="muted small">Stage</label>
+        <select id="ivStage">
+          <option value="1">1 - Example answer: read it, then answer (key words shown)</option>
+          <option value="2">2 - Key words only</option>
+          <option value="3" selected>3 - Real interview: question only</option>
+        </select>
         <div class="row nums">
           <label>Prep (s)<input id="ivPrep" type="number" min="0" max="120" value="30" /></label>
           <label>Max answer (s)<input id="ivAnswer" type="number" min="15" max="300" value="90" /></label>
         </div>
         <label class="check"><input id="ivShuffle" type="checkbox" checked /> Shuffle order</label>
-        <label class="check"><input id="ivHints" type="checkbox" /> Show key-word cue during prep (practice only)</label>
+
         <button id="ivStart" class="primary wide">Start (or tap on glasses)</button>
       </section>
     </div>
@@ -115,6 +121,7 @@
       <p id="reviewStatus" class="muted"></p>
       <div id="exportBox" hidden><textarea id="exportText" rows="8" readonly></textarea></div>
       <div id="feedbackOut"></div>
+      <button id="nextStageBtn" class="primary wide" hidden></button>
       <button id="againBtn" class="wide">New session</button>
     </section>
   </main>

@@ -59,13 +59,40 @@ export function setOptions(p: InterviewPack): { value: string; label: string }[]
 }
 
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]] } return b }
+/** The glasses font may lack arrows and smart quotes. */
+const plain = (t: string) => t.replace(/→/g, '>').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-')
 const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
-export interface InterviewOptions { prep: number; answer: number; hints: boolean; shuffle: boolean }
+export type Stage = 1 | 2 | 3
+export const STAGE_NAMES: Record<Stage, string> = { 1: 'Example answer', 2: 'Key words', 3: 'Real interview' }
+export interface InterviewOptions { prep: number; answer: number; stage: Stage; shuffle: boolean }
+
+/** Split text into glasses-sized pages (estimated: ~46 chars per line, 7 lines per page). */
+export function paginate(text: string, cols = 46, rows = 7): string[] {
+  const lines: string[] = []
+  for (const para of text.split('\n')) {
+    let line = ''
+    for (const w of para.split(/\s+/).filter(Boolean)) {
+      if (line && (line + ' ' + w).length > cols) { lines.push(line); line = w } else line = line ? `${line} ${w}` : w
+    }
+    lines.push(line)
+  }
+  const pages: string[] = []
+  let cur: string[] = []
+  for (const l of lines) {
+    if (cur.length >= rows) { pages.push(cur.join('\n').trim()); cur = [] }
+    if (!cur.length && !l) continue // no blank line at the top of a page
+    cur.push(l)
+  }
+  if (cur.length) pages.push(cur.join('\n').trim())
+  return pages.filter(Boolean)
+}
 
 export function buildInterviewSteps(p: InterviewPack, choice: string, o: InterviewOptions): Step[] {
   let items: InterviewItem[]
-  if (choice.startsWith('set:')) {
+  if (choice.startsWith('ids:')) {
+    items = choice.slice(4).split(',').map((id) => p.items.find((i) => i.id === id)).filter((i): i is InterviewItem => !!i)
+  } else if (choice.startsWith('set:')) {
     const ids = p.sets?.[choice.slice(4)] || []
     items = ids.map((id) => p.items.find((i) => i.id === id)).filter((i): i is InterviewItem => !!i)
   } else if (choice.startsWith('cat:')) {
@@ -79,9 +106,17 @@ export function buildInterviewSteps(p: InterviewPack, choice: string, o: Intervi
   items.forEach((it, i) => {
     const q = pick(it.questions)
     const tag = `Q${i + 1}/${items.length}`
-    const hint = o.hints && it.keywords ? `\n\nCue: ${it.keywords}` : ''
-    if (o.prep > 0) steps.push({ tag, label: 'PREP', text: q + hint, mode: 'countdown', seconds: o.prep, record: false, autoNext: true, itemId: it.id })
-    steps.push({ tag, label: 'ANSWER', text: q, mode: 'countdown', seconds: o.answer, record: true, hardStop: true, target: [tMin, tMax], itemId: it.id })
+    const stage = o.stage
+    const cue = stage < 3 && it.keywords ? plain(it.keywords) : undefined
+    const base = { tag, itemId: it.id, stage }
+    if (stage === 1) {
+      // Untimed: read the prepared answer at your own pace, then tap to answer.
+      const study = it.reference ? `Q: ${q}\n\nEXAMPLE ANSWER\n${it.reference}` : `Q: ${q}${cue ? `\n\nKey words: ${cue}` : ''}`
+      steps.push({ ...base, label: 'READ', text: q, mode: 'countup', seconds: 0, record: false, pages: paginate(plain(study)) })
+    } else if (o.prep > 0) {
+      steps.push({ ...base, label: 'PREP', text: q, cue, mode: 'countdown', seconds: o.prep, record: false, autoNext: true })
+    }
+    steps.push({ ...base, label: 'ANSWER', text: q, cue, mode: 'countdown', seconds: o.answer, record: true, hardStop: true, target: [tMin, tMax] })
     if (i < items.length - 1) steps.push({ tag, label: 'DONE', text: '', mode: 'countup', seconds: 0, record: false, wait: true })
   })
   return steps

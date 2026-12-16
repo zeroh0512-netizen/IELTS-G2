@@ -14,6 +14,9 @@ export interface Step {
   target?: [number, number]  // ideal answer length in seconds
   wait?: boolean         // a pause screen between questions
   itemId?: string        // interview pack item this step belongs to
+  stage?: 1 | 2 | 3      // interview practice stage: 1 example answer, 2 key words, 3 real
+  cue?: string           // key words shown under the question while answering
+  pages?: string[]       // untimed reading screens (stage 1 example answer), swipe to turn
 }
 
 export interface Answer { step: Step; elapsed: number; audio?: Blob; metrics?: import("./audio").AudioMetrics; transcript?: string; pendingTranscript?: Promise<void>; sttError?: string }

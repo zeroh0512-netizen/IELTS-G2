@@ -6,7 +6,7 @@ import { PcmRecorder, analyze } from './audio'
 import { SonioxStream } from './soniox'
 import { getFeedback, sessionText, CLAUDE_APP_PROMPT, type Feedback,
   getInterviewFeedback, interviewText, INTERVIEW_CLAUDE_PROMPT, type InterviewFeedback } from './feedback'
-import { DEFAULT_PACK, parsePack, setOptions, buildInterviewSteps, type InterviewPack } from './interview'
+import { DEFAULT_PACK, parsePack, setOptions, buildInterviewSteps, STAGE_NAMES, type InterviewPack, type Stage } from './interview'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const glasses = new Glasses()
@@ -25,6 +25,10 @@ type Mode = 'interview' | 'ielts'
 let mode: Mode = 'interview'
 let pack: InterviewPack = DEFAULT_PACK
 let packIsDefault = true
+let page = 0                   // page of a READ step
+let lastChoice = ''            // question set of the last interview session (ids:...)
+let lastStage: Stage = 3
+let progress: Record<string, number> = {}   // item id -> highest stage answered
 
 // ---------- storage (bridge storage persists in the Even app; localStorage elsewhere) ----------
 async function load(key: string) {
@@ -53,9 +57,13 @@ function readyScreen() {
     const n = steps.filter((s) => s.label === 'ANSWER').length
     const ans = steps.find((s) => s.label === 'ANSWER')
     const prep = steps.find((s) => s.label === 'PREP')
-    glasses.show('RECORDED INTERVIEW',
+    const help = lastStage === 1
+      ? `Read the example answer (swipe to turn pages),\nthen tap to answer. Key words stay visible.`
+      : lastStage === 2 ? `Key words are shown while you prepare and answer.`
+      : `One take. Recording stops at the time limit.`
+    glasses.show(`RECORDED INTERVIEW  -  STAGE ${lastStage}: ${STAGE_NAMES[lastStage].toUpperCase()}`,
       `${n} questions  -  ${prep ? prep.seconds + 's prep, ' : ''}${ans ? fmt(ans.seconds) : ''} max answer\n` +
-      `One take. Recording stops at the time limit.\n\nTap: start / finish answer early\nDouble-tap: end session\n\nTap when ready.`)
+      `${help}\n\nTap: start / finish answer early\nDouble-tap: end session\n\nTap when ready.`)
     return
   }
   const parts = [...new Set(steps.map((s) => s.tag))].join(', ')
@@ -66,9 +74,17 @@ function readyScreen() {
 function renderStep() {
   const step = steps[idx]
   const elapsed = (Date.now() - startedAt) / 1000
-  let body = step.text
+  let body = step.text + (step.cue ? `\n\nKey words: ${step.cue}` : '')
+  if (step.pages) {
+    page = Math.min(page, step.pages.length - 1)
+    const more = step.pages.length > 1 ? `  ${page + 1}/${step.pages.length} swipe` : ''
+    glasses.show(`${step.tag}  READ   |   ${fmt(elapsed)}${more}   |   tap to answer`, step.pages[page])
+    $('timer').classList.remove('good', 'over')
+    $('timer').textContent = fmt(elapsed)
+    return
+  }
   if (step.label === 'PREP') body = mode === 'interview'
-    ? `${step.text}\n\n(Think. Recording starts automatically. Tap to start now.)`
+    ? `${body}\n\n(Think. Recording starts automatically. Tap to start now.)`
     : `${step.text}\n\n(Prepare - notes allowed. Tap to start speaking early.)`
   if (step.wait) {
     const last = answers[answers.length - 1]
@@ -96,14 +112,29 @@ function startSession(choice: PartChoice) {
 }
 
 function startInterview() {
-  steps = buildInterviewSteps(pack, $<HTMLSelectElement>('ivSet').value, {
+  runInterview($<HTMLSelectElement>('ivSet').value, Number($<HTMLSelectElement>('ivStage').value) as Stage,
+    $<HTMLInputElement>('ivShuffle').checked)
+}
+
+function runInterview(choice: string, stage: Stage, shuffle: boolean) {
+  lastStage = stage
+  steps = buildInterviewSteps(pack, choice, {
     prep: Math.max(0, Number($<HTMLInputElement>('ivPrep').value) || 0),
     answer: Math.max(15, Number($<HTMLInputElement>('ivAnswer').value) || 90),
-    hints: $<HTMLInputElement>('ivHints').checked,
-    shuffle: $<HTMLInputElement>('ivShuffle').checked,
+    stage, shuffle,
   })
   if (!steps.length) return
+  lastChoice = 'ids:' + [...new Set(steps.map((s) => s.itemId).filter(Boolean))].join(',')
   beginSession()
+}
+
+/** Same questions, same order, one stage harder. */
+function nextStage() {
+  if (lastStage >= 3) return
+  const s = (lastStage + 1) as Stage
+  $<HTMLSelectElement>('ivStage').value = String(s)
+  void save('iv_stage', String(s))
+  runInterview(lastChoice, s, false)
 }
 
 function beginSession() {
@@ -130,6 +161,10 @@ async function finishStep() {
   if (!step.record) return
   const answer: Answer = { step, elapsed, audio, metrics }
   answers.push(answer)
+  if (step.itemId && step.stage && elapsed >= 10 && step.stage > (progress[step.itemId] || 0)) {
+    progress[step.itemId] = step.stage
+    void save(progressKey(), JSON.stringify(progress))
+  }
   if (stt) {
     const s = stt
     stt = null
@@ -148,8 +183,11 @@ async function next() {
   if (idx >= steps.length) return endSession()
   const step = steps[idx]
   startedAt = Date.now()
+  page = 0
   $('stepInfo').textContent = `${step.tag} - ${step.label}`
-  $('stepText').textContent = step.wait ? 'Tap Next for the next question.' : step.text
+  $('stepText').textContent = step.wait ? 'Tap Next for the next question.'
+    : step.pages ? step.pages.join('\n')
+    : step.text + (step.cue ? `\n\nKey words: ${step.cue}` : '')
   $('liveText').textContent = ''
   $('sttStatus').textContent = ''
   micBytes = 0
@@ -173,18 +211,28 @@ async function endSession() {
   if (idx >= 0 && idx < steps.length) await finishStep()
   idx = steps.length
   const total = answers.reduce((s, a) => s + a.elapsed, 0)
-  glasses.show('SESSION COMPLETE', `${answers.length} answers  -  ${fmt(total)} speaking\n\nReview recordings on your phone.\n\nTap: new session\nDouble-tap: exit`)
+  const up = mode === 'interview' && lastStage < 3
+  glasses.show('SESSION COMPLETE', `${answers.length} answers  -  ${fmt(total)} speaking\n\nReview recordings on your phone.\n\n` +
+    (up ? `Tap: same questions at stage ${lastStage + 1} (${STAGE_NAMES[(lastStage + 1) as Stage]})\n` : 'Tap: new session\n') + 'Double-tap: exit')
+  $('nextStageBtn').hidden = !up
+  if (up) $('nextStageBtn').textContent = `Same questions - stage ${lastStage + 1}: ${STAGE_NAMES[(lastStage + 1) as Stage]}`
   renderReview()
+  renderPackList()
   showView('review')
 }
 
 function onInput(k: InputKind) {
   const view = currentView()
   if (view === 'practice') {
-    if (k === 'tap') next()
+    const step = steps[idx]
+    if (step?.pages && (k === 'up' || k === 'down')) {
+      page = Math.max(0, Math.min(step.pages.length - 1, page + (k === 'down' ? 1 : -1)))
+      renderStep()
+    } else if (k === 'tap') next()
     else if (k === 'double') endSession()
   } else if (view === 'review') {
-    if (k === 'tap') { showView('home'); idleScreen() }
+    if (k === 'tap' && mode === 'interview' && lastStage < 3 && answers.length) nextStage()
+    else if (k === 'tap') { showView('home'); idleScreen() }
     else if (k === 'double') glasses.exit()
   } else {
     if (k === 'tap' && mode === 'interview') startInterview()
@@ -374,8 +422,16 @@ async function setPack(p: InterviewPack, isDefault: boolean, persist: boolean) {
   sel.innerHTML = setOptions(p).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
   if (p.timing?.prep !== undefined) $<HTMLInputElement>('ivPrep').value = String(p.timing.prep)
   if (p.timing?.answer !== undefined) $<HTMLInputElement>('ivAnswer').value = String(p.timing.answer)
-  $('ivList').innerHTML = p.items.map((it) => `<li><b>${esc(it.id)}</b> ${esc(it.questions[0])}</li>`).join('')
+  try { progress = JSON.parse((await load(progressKey())) || '{}') } catch { progress = {} }
+  renderPackList()
   if (currentView() === 'home') idleScreen()
+}
+
+const progressKey = () => `iv_progress:${pack.title}`
+function renderPackList() {
+  const dots = (n: number) => [1, 2, 3].map((s) => (s <= n ? '●' : '○')).join('')
+  $('ivList').innerHTML = pack.items.map((it) =>
+    `<li><span class="stage" title="stages done">${dots(progress[it.id] || 0)}</span> <b>${esc(it.id)}</b> ${esc(it.questions[0])}</li>`).join('')
 }
 
 async function importPackText(text: string) {
@@ -442,6 +498,10 @@ async function init() {
   })
   $('packClear').addEventListener('click', async () => { await setPack(DEFAULT_PACK, true, true); $('packStatus').textContent = 'Removed. Using the sample questions.' })
   $('ivStart').addEventListener('click', () => startInterview())
+  const st = await load('iv_stage')
+  if (st) $<HTMLSelectElement>('ivStage').value = st
+  $('ivStage').addEventListener('change', (e) => save('iv_stage', (e.target as HTMLSelectElement).value))
+  $('nextStageBtn').addEventListener('click', () => nextStage())
 
   $<HTMLInputElement>('sonioxKey').value = await load('soniox_key')
   $('sonioxKey').addEventListener('change', (e) => save('soniox_key', (e.target as HTMLInputElement).value.trim()))
@@ -523,6 +583,8 @@ async function init() {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onInput('tap') }
     if (e.key === 'Escape') onInput('double')
+    if (e.key === 'ArrowDown') onInput('down')
+    if (e.key === 'ArrowUp') onInput('up')
   })
 }
 

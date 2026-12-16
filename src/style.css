@@ -49,3 +49,5 @@ label.check { display:block; margin-top:10px; font-size:14px; }
 .chip.ok { background:#123a24; color:var(--accent); } .chip.no { background:#3a1d1d; color:#ff9a9a; }
 .flag { background:#3a2a12; border:1px solid #6b4a17; border-radius:8px; padding:6px 10px; margin:8px 0; }
 .flag ul { margin:4px 0 0; padding-left:18px; }
+
+.stage { letter-spacing: 1px; color: #6fdc8c; font-size: 0.8em; }
