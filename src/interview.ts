@@ -47,6 +47,31 @@ export function parsePack(text: string): InterviewPack {
   return p
 }
 
+/**
+ * Plain-text cue cards, one per block:
+ *   [1] Tell me about yourself.
+ *   optician / VAT / 48 credits
+ * Any lines after the question are its key words; "(no keywords)" or nothing means none.
+ */
+export function parseCueCards(text: string): InterviewItem[] {
+  const items: InterviewItem[] = []
+  let cur: { q: string; kw: string[] } | null = null
+  const flush = () => {
+    if (!cur) return
+    const kw = cur.kw.join(' / ').trim()
+    items.push({ id: `C${items.length + 1}`, category: 'Cue cards', questions: [cur.q],
+      keywords: kw && !/^\(?\s*no\s*key\s*words?\s*\)?$/i.test(kw) ? kw : undefined })
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('```')) continue
+    const m = line.match(/^\[?(\d{1,2})[\].):]\s*(.+)$/)
+    if (m) { flush(); cur = { q: m[2].trim(), kw: [] } } else if (cur) cur.kw.push(line)
+  }
+  flush()
+  return items
+}
+
 /** Set names offered in the UI: pack-defined sets, then categories, then "random". */
 export function setOptions(p: InterviewPack): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = []

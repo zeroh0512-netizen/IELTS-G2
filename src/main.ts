@@ -6,7 +6,7 @@ import { PcmRecorder, analyze } from './audio'
 import { SonioxStream } from './soniox'
 import { getFeedback, sessionText, CLAUDE_APP_PROMPT, type Feedback,
   getInterviewFeedback, interviewText, INTERVIEW_CLAUDE_PROMPT, type InterviewFeedback } from './feedback'
-import { DEFAULT_PACK, parsePack, setOptions, buildInterviewSteps, STAGE_NAMES, type InterviewPack, type Stage } from './interview'
+import { DEFAULT_PACK, parsePack, parseCueCards, setOptions, buildInterviewSteps, STAGE_NAMES, type InterviewPack, type Stage } from './interview'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const glasses = new Glasses()
@@ -134,7 +134,7 @@ function nextStage() {
   const s = (lastStage + 1) as Stage
   $<HTMLSelectElement>('ivStage').value = String(s)
   void save('iv_stage', String(s))
-  runInterview(lastChoice, s, false)
+  runInterview(lastChoice, s, s === 3 && $<HTMLInputElement>('ivShuffle').checked)
 }
 
 function beginSession() {
@@ -435,9 +435,24 @@ function renderPackList() {
 }
 
 async function importPackText(text: string) {
+  const t = text.trim()
   try {
-    await setPack(parsePack(text), false, true)
-    $('packStatus').textContent = 'Pack loaded and saved on this device.'
+    if (t.startsWith('{')) {
+      await setPack(parsePack(t), false, true)
+      $('packStatus').textContent = 'Pack loaded and saved on this device.'
+      return
+    }
+    const cards = parseCueCards(t)
+    if (!cards.length) throw new Error('paste a JSON pack, or cue cards like "[1] Question" with key words on the next line.')
+    // Keep the loaded pack's facts and rules (used for the accuracy check); the cards replace its questions.
+    const fromDefault = packIsDefault
+    const base: InterviewPack = fromDefault ? { title: 'Cue cards', items: [] } : pack
+    const title = fromDefault ? 'Cue cards' : `${pack.title.replace(/ - cue cards$/, '')} - cue cards`
+    await setPack({ ...base, title,
+      timing: { ...(base.timing || {}), prep: 45, answer: 90 }, sets: {}, items: cards }, false, true)
+    const bare = cards.filter((c) => !c.keywords).length
+    $('packStatus').textContent = `${cards.length} cue cards loaded${bare ? ` (${bare} without key words)` : ''}. Prep 45s, answer 90s.` +
+      (fromDefault ? '' : ' Facts and rules from your pack are kept for feedback.')
   } catch (err) {
     $('packStatus').textContent = `Could not read pack: ${(err as Error).message}`
   }
