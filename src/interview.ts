@@ -50,7 +50,7 @@ export function parsePack(text: string): InterviewPack {
 /**
  * Plain-text cue cards, one per block:
  *   [1] Tell me about yourself.
- *   optician / VAT / 48 credits
+ *   background / key skill / goal
  * Any lines after the question are its key words; "(no keywords)" or nothing means none.
  */
 export function parseCueCards(text: string): InterviewItem[] {
